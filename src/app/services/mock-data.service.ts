@@ -1,6 +1,9 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable } from '@angular/core';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { BehaviorSubject, Observable, interval } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { Client } from '@stomp/stompjs';
+import SockJS from 'sockjs-client';
 
 export interface UserProfile {
   id: string;
@@ -36,125 +39,167 @@ export interface LeaderboardEntry {
   providedIn: 'root',
 })
 export class MockDataService {
-  // Current user state
-  public currentUser = new BehaviorSubject<UserProfile | null>({
-    id: 'user_alex',
-    fullName: 'Alex Chen',
-    email: 'alex.chen@elite.com',
-    role: 'candidate',
-    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150', // Beautiful high-fidelity headshot
-    skills: ['Angular', 'TypeScript', 'Reactive Programming', 'System Design', 'Algorithms'],
-    rank: 'Grandmaster I',
-    xp: 4280,
-    accuracy: 94.2,
-    streak: 5
-  });
+  private readonly apiBase = 'http://localhost:8081/api';
+  private token: string | null = null;
+  private stompClient: Client | null = null;
 
-  // Active coding challenges
-  public battleCode = new BehaviorSubject<string>(
-`function findShortestPath(root, target) {
-  // Initialize priority queue
-  const queue = [[root, 0]];
-  const visited = new Set();
+  // Subjects mapping to view bindings
+  public currentUser = new BehaviorSubject<UserProfile | null>(null);
+  public battleCode = new BehaviorSubject<string>('');
+  public interviewCode = new BehaviorSubject<string>('');
+  public leaderboard = new BehaviorSubject<LeaderboardEntry[]>([]);
+  public stressTimeline = new BehaviorSubject<number[]>([]);
+  public whiteboardEvents = new BehaviorSubject<any>(null);
 
-  while (queue.length > 0) {
-    const [node, dist] = queue.shift();
-    if (node.val === target) return dist;
+  private interviewMessages = new BehaviorSubject<ChatMessage[]>([]);
+  private generalMessages = new BehaviorSubject<{ [key: string]: ChatMessage[] }>({});
+
+  private lastInterviewCodeSaved = '';
+  private lastBattleCodeSaved = '';
+
+  constructor(private http: HttpClient) {
+    this.token = localStorage.getItem('hireme_token');
     
-    // AI Suggestion: Consider optimizing BFS here.
-    
-  }
-}`
-  );
-
-  public interviewCode = new BehaviorSubject<string>(
-`function findMedianSortedArrays(nums1, nums2) {
-  // AI Hint: Alex is using a Binary Search approach
-  if (nums1.length > nums2.length) {
-    return findMedianSortedArrays(nums2, nums1);
-  }
-  
-  const x = nums1.length;
-  const y = nums2.length;
-  let low = 0, high = x;
-  
-  while (low <= high) {
-    const partitionX = (low + high) / 2 | 0;
-    const partitionY = (x + y + 1) / 2 - partitionX | 0;
-    
-  }
-}`
-  );
-
-  // Leaderboard data
-  public leaderboard = new BehaviorSubject<LeaderboardEntry[]>([
-    { rank: '01', username: '@SiliconQueen', xp: '9.8k XP', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=80' },
-    { rank: '02', username: '@ByteMaster', xp: '9.2k XP', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80' },
-    { rank: '42', username: 'You (Alex Chen)', xp: '4.3k XP', isMe: true, avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80' },
-    { rank: '43', username: '@CodeWitch', xp: '4.1k XP', avatar: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=80' },
-    { rank: '44', username: '@ArchitectureGuy', xp: '3.9k XP', avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=80' }
-  ]);
-
-  // Active Chats
-  private interviewMessages = new BehaviorSubject<ChatMessage[]>([
-    {
-      id: 'm1',
-      sender: 'Sarah Miller',
-      avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=80',
-      content: 'Hello Alex! Welcome to your Senior Frontend Architecture Interview.',
-      timestamp: new Date(Date.now() - 600000),
-      isMe: false
-    },
-    {
-      id: 'm2',
-      sender: 'Alex Chen',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80',
-      content: 'Hi Sarah, glad to be here! Ready to dive in.',
-      timestamp: new Date(Date.now() - 500000),
-      isMe: true
-    },
-    {
-      id: 'm3',
-      sender: 'Sarah Miller',
-      avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=80',
-      content: 'Can you clarify if the input array is always sorted?',
-      timestamp: new Date(Date.now() - 30000),
-      isMe: false
+    // Check if token exists in query parameter (redirected from OAuth login)
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlToken = urlParams.get('token');
+    if (urlToken) {
+      this.token = urlToken;
+      localStorage.setItem('hireme_token', urlToken);
+      // Clean query parameters from URL
+      window.history.replaceState({}, document.title, window.location.pathname);
     }
-  ]);
 
-  private generalMessages = new BehaviorSubject<{ [key: string]: ChatMessage[] }>({
-    'Sarah Miller (Interviewer)': [
-      { id: '1', sender: 'Sarah Miller', avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=80', content: 'Great job in our session today! I am sending over my recommendations to the recruiter.', timestamp: new Date(Date.now() - 3600000), isMe: false }
-    ],
-    'AI Recruiter Coach': [
-      { id: '1', sender: 'AI Recruiter Coach', avatar: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=80', content: 'Based on your latest Battle Mode score, your readiness index is up 4%. Keep it up!', timestamp: new Date(Date.now() - 7200000), isMe: false }
-    ],
-    'DevNinja99 (Rival)': [
-      { id: '1', sender: 'DevNinja99', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80', content: 'Insane pathfinding match. That was close! Rematch soon?', timestamp: new Date(Date.now() - 86400000), isMe: false }
-    ]
-  });
+    if (this.token) {
+      this.fetchProfile();
+    }
 
-  // Active stress levels timeline data
-  public stressTimeline = new BehaviorSubject<number[]>([35, 42, 38, 45, 52, 48, 88, 72, 60, 50, 48, 42]);
+    // Auto-save code edits to backend (throttled conceptually via subscriptions)
+    this.interviewCode.subscribe(c => {
+      if (this.currentUser.value && c && c !== this.lastInterviewCodeSaved) {
+        this.lastInterviewCodeSaved = c;
+        this.saveCodeToServer('interview', c);
+      }
+    });
 
-  constructor() {
-    // Periodically update stress levels slightly to simulate real-time biometrics
-    interval(4000).subscribe(() => {
-      if (this.currentUser.value) {
-        const currentList = [...this.stressTimeline.value];
-        currentList.shift();
-        // Spiking stress or lowering based on random factor
+    this.battleCode.subscribe(c => {
+      if (this.currentUser.value && c && c !== this.lastBattleCodeSaved) {
+        this.lastBattleCodeSaved = c;
+        this.saveCodeToServer('battle', c);
+      }
+    });
+
+    // Biometric interval syncing
+    interval(6000).subscribe(() => {
+      if (this.currentUser.value && this.token) {
         const newVal = Math.floor(30 + Math.random() * 55);
-        currentList.push(newVal);
-        this.stressTimeline.next(currentList);
+        this.http.post<any>(`${this.apiBase}/biometrics/stress`, newVal, { headers: this.getHeaders() })
+          .subscribe({
+            next: () => {
+              const currentList = [...this.stressTimeline.value];
+              if (currentList.length >= 12) {
+                currentList.shift();
+              }
+              currentList.push(newVal);
+              this.stressTimeline.next(currentList);
+            }
+          });
       }
     });
   }
 
+  private getHeaders(): HttpHeaders {
+    return new HttpHeaders({
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${this.token || ''}`
+    });
+  }
+
+  private fetchProfile() {
+    this.http.get<any>(`${this.apiBase}/users/profile`, { headers: this.getHeaders() })
+      .subscribe({
+        next: (user) => {
+          this.emitUser(user);
+          this.connectWebSocket();
+          this.loadLeaderboard();
+          this.loadStressHistory();
+          this.loadCodeSessions();
+          this.loadInterviewHistory();
+        },
+        error: () => this.logout()
+      });
+  }
+
+  private emitUser(user: any) {
+    this.currentUser.next({
+      id: user.id.toString(),
+      fullName: user.fullName,
+      email: user.email,
+      role: user.role,
+      avatarUrl: user.avatarUrl,
+      skills: user.skills,
+      rank: user.rankName,
+      xp: user.xp,
+      accuracy: user.accuracy,
+      streak: user.streak
+    });
+  }
+
+  private loadLeaderboard() {
+    this.http.get<any[]>(`${this.apiBase}/users/leaderboard`, { headers: this.getHeaders() })
+      .subscribe({
+        next: (users) => {
+          const list: LeaderboardEntry[] = users.map((u, idx) => {
+            const isMe = u.email === this.currentUser.value?.email;
+            return {
+              rank: (idx + 1).toString().padStart(2, '0'),
+              username: isMe ? `You (${u.fullName})` : `@${u.fullName.replace(/\s+/g, '')}`,
+              xp: `${u.xp} XP`,
+              avatar: u.avatarUrl,
+              isMe
+            };
+          });
+          this.leaderboard.next(list);
+        }
+      });
+  }
+
+  private loadStressHistory() {
+    this.http.get<number[]>(`${this.apiBase}/biometrics/stress`, { headers: this.getHeaders() })
+      .subscribe({
+        next: (values) => this.stressTimeline.next(values)
+      });
+  }
+
+  private loadCodeSessions() {
+    this.http.get<any>(`${this.apiBase}/ide/code?type=interview`, { headers: this.getHeaders() })
+      .subscribe(res => {
+        this.lastInterviewCodeSaved = res.codeContent;
+        this.interviewCode.next(res.codeContent);
+      });
+
+    this.http.get<any>(`${this.apiBase}/ide/code?type=battle`, { headers: this.getHeaders() })
+      .subscribe(res => {
+        this.lastBattleCodeSaved = res.codeContent;
+        this.battleCode.next(res.codeContent);
+      });
+  }
+
+  private saveCodeToServer(type: string, codeContent: string) {
+    this.http.post<any>(`${this.apiBase}/ide/code`, { sessionType: type, codeContent }, { headers: this.getHeaders() })
+      .subscribe();
+  }
+
+  public runCode(sessionType: string, codeContent: string): Observable<any> {
+    return this.http.post<any>(`${this.apiBase}/ide/run`, { sessionType, codeContent }, { headers: this.getHeaders() });
+  }
+
   // Getters
   public getMessages(contact: string): Observable<ChatMessage[]> {
-    return new BehaviorSubject(this.generalMessages.value[contact] || []).asObservable();
+    this.loadGeneralMessages(contact);
+    return this.generalMessages.pipe(
+      map(dict => dict[contact] || [])
+    );
   }
 
   public getInterviewMessages(): Observable<ChatMessage[]> {
@@ -162,95 +207,206 @@ export class MockDataService {
   }
 
   public getContacts(): string[] {
-    return Object.keys(this.generalMessages.value);
+    return ['Sarah Miller (Interviewer)', 'AI Recruiter Coach', 'DevNinja99 (Rival)'];
+  }
+
+  // Message loaders & WebSocket handshakes
+  private loadGeneralMessages(contact: string) {
+    if (!this.token) return;
+    this.http.get<any[]>(`${this.apiBase}/messages/history?contact=${encodeURIComponent(contact)}`, { headers: this.getHeaders() })
+      .subscribe(msgs => {
+        const currentDict = { ...this.generalMessages.value };
+        currentDict[contact] = msgs.map(m => this.mapMessage(m));
+        this.generalMessages.next(currentDict);
+      });
+  }
+
+  private loadInterviewHistory() {
+    if (!this.token) return;
+    this.http.get<any[]>(`${this.apiBase}/messages/interview`, { headers: this.getHeaders() })
+      .subscribe(msgs => {
+        this.interviewMessages.next(msgs.map(m => this.mapMessage(m)));
+      });
+  }
+
+  private mapMessage(m: any): ChatMessage {
+    const isMe = m.sender === this.currentUser.value?.email;
+    return {
+      id: m.id.toString(),
+      sender: isMe ? this.currentUser.value?.fullName || 'Alex Chen' : m.sender,
+      avatar: m.avatar,
+      content: m.content,
+      timestamp: new Date(m.timestamp),
+      isMe
+    };
+  }
+
+  private connectWebSocket() {
+    if (this.stompClient && this.stompClient.connected) {
+      return;
+    }
+
+    const socket = new SockJS('http://localhost:8081/ws');
+    this.stompClient = new Client({
+      webSocketFactory: () => socket,
+      debug: (str) => console.log(str),
+      reconnectDelay: 5000,
+      heartbeatIncoming: 4000,
+      heartbeatOutgoing: 4000
+    });
+
+    this.stompClient.onConnect = () => {
+      console.log('Connected to STOMP Message Broker');
+
+      // Subscribe to active interview room topic
+      this.stompClient?.subscribe('/topic/interview', (msg) => {
+        const received = JSON.parse(msg.body);
+        const mapped = this.mapMessage(received);
+        
+        // Prevent duplicate append
+        const currentList = this.interviewMessages.value;
+        if (!currentList.some(x => x.id === mapped.id)) {
+          this.interviewMessages.next([...currentList, mapped]);
+        }
+      });
+
+      // Subscribe to whiteboard coordinate sync
+      this.stompClient?.subscribe('/topic/whiteboard', (msg) => {
+        const received = JSON.parse(msg.body);
+        this.whiteboardEvents.next(received);
+      });
+
+      // Subscribe to private direct messages
+      const email = this.currentUser.value?.email;
+      if (email) {
+        this.stompClient?.subscribe('/topic/chat/' + email, (msg) => {
+          const received = JSON.parse(msg.body);
+          const mapped = this.mapMessage(received);
+          const senderName = received.sender;
+
+          const currentDict = { ...this.generalMessages.value };
+          const thread = currentDict[senderName] || [];
+          
+          if (!thread.some(x => x.id === mapped.id)) {
+            currentDict[senderName] = [...thread, mapped];
+            this.generalMessages.next(currentDict);
+          }
+        });
+      }
+    };
+
+    this.stompClient.activate();
   }
 
   // Actions
   public sendInterviewMessage(content: string) {
-    const newMsg: ChatMessage = {
-      id: Math.random().toString(),
-      sender: 'Alex Chen',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80',
-      content,
-      timestamp: new Date(),
-      isMe: true
-    };
-    this.interviewMessages.next([...this.interviewMessages.value, newMsg]);
-
-    // Simulate Sarah reply after 2.5s
-    setTimeout(() => {
-      const responseMsg: ChatMessage = {
-        id: Math.random().toString(),
-        sender: 'Sarah Miller',
-        avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=80',
-        content: `Thanks for that. Let's make sure the time complexity is optimized to O(log(m+n)). Can you explain the partition mechanism?`,
-        timestamp: new Date(),
-        isMe: false
-      };
-      this.interviewMessages.next([...this.interviewMessages.value, responseMsg]);
-    }, 2500);
-  }
-
-  public sendGeneralMessage(contact: string, content: string) {
-    const thread = this.generalMessages.value[contact] || [];
-    const newMsg: ChatMessage = {
-      id: Math.random().toString(),
-      sender: 'Alex Chen',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80',
-      content,
-      timestamp: new Date(),
-      isMe: true
-    };
+    if (!this.stompClient?.connected || !this.currentUser.value) return;
     
-    const updatedMessages = { ...this.generalMessages.value };
-    updatedMessages[contact] = [...thread, newMsg];
-    this.generalMessages.next(updatedMessages);
-
-    // Simulate simple reply after 3s
-    setTimeout(() => {
-      const autoResponse: ChatMessage = {
-        id: Math.random().toString(),
-        sender: contact.split(' ')[0],
-        avatar: contact.includes('AI') 
-          ? 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=80' 
-          : contact.includes('Sarah') 
-            ? 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=80' 
-            : 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80',
-        content: `Awesome. Understood! Let's touch base on this during the next review loop.`,
-        timestamp: new Date(),
-        isMe: false
-      };
-      const finalMessages = { ...this.generalMessages.value };
-      finalMessages[contact] = [...(finalMessages[contact] || []), autoResponse];
-      this.generalMessages.next(finalMessages);
-    }, 3000);
-  }
-
-  public login(email: string, fullName: string = 'Alex Chen') {
-    this.currentUser.next({
-      id: 'user_alex',
-      fullName,
-      email,
-      role: 'candidate',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      skills: ['Angular', 'TypeScript', 'Reactive Programming', 'System Design', 'Algorithms'],
-      rank: 'Grandmaster I',
-      xp: 4280,
-      accuracy: 94.2,
-      streak: 5
+    this.stompClient.publish({
+      destination: '/app/chat.send',
+      body: JSON.stringify({
+        sender: this.currentUser.value.email,
+        avatar: this.currentUser.value.avatarUrl,
+        content: content,
+        isInterviewMessage: true,
+        recipient: 'Sarah Miller'
+      })
     });
   }
 
-  public updateProfile(profile: Partial<UserProfile>) {
-    if (this.currentUser.value) {
-      this.currentUser.next({
-        ...this.currentUser.value,
-        ...profile
+  public sendGeneralMessage(contact: string, content: string) {
+    if (!this.stompClient?.connected || !this.currentUser.value) return;
+
+    this.stompClient.publish({
+      destination: '/app/chat.send',
+      body: JSON.stringify({
+        sender: this.currentUser.value.email,
+        avatar: this.currentUser.value.avatarUrl,
+        content: content,
+        isInterviewMessage: false,
+        recipient: contact
+      })
+    });
+
+    // Optimistically add user's message locally first
+    const mapped: ChatMessage = {
+      id: 'opt_' + Math.random().toString(),
+      sender: this.currentUser.value.fullName,
+      avatar: this.currentUser.value.avatarUrl,
+      content: content,
+      timestamp: new Date(),
+      isMe: true
+    };
+    const currentDict = { ...this.generalMessages.value };
+    currentDict[contact] = [...(currentDict[contact] || []), mapped];
+    this.generalMessages.next(currentDict);
+  }
+
+  public sendWhiteboardDraw(event: any) {
+    if (!this.stompClient?.connected || !this.currentUser.value) return;
+    
+    event.userEmail = this.currentUser.value.email;
+    this.stompClient.publish({
+      destination: '/app/whiteboard.draw',
+      body: JSON.stringify(event)
+    });
+  }
+
+  public login(email: string, password: string = 'password') {
+    this.http.post<any>(`${this.apiBase}/auth/login`, { email, password })
+      .subscribe({
+        next: (res) => {
+          this.token = res.token;
+          localStorage.setItem('hireme_token', res.token);
+          this.emitUser(res.user);
+          this.connectWebSocket();
+          this.loadLeaderboard();
+          this.loadStressHistory();
+          this.loadCodeSessions();
+          this.loadInterviewHistory();
+        }
       });
-    }
+  }
+
+  public register(fullName: string, email: string, role: string, password: string = 'password') {
+    this.http.post<any>(`${this.apiBase}/auth/register`, { fullName, email, role, password })
+      .subscribe({
+        next: (res) => {
+          this.token = res.token;
+          localStorage.setItem('hireme_token', res.token);
+          this.emitUser(res.user);
+          this.connectWebSocket();
+          this.loadLeaderboard();
+          this.loadStressHistory();
+          this.loadCodeSessions();
+          this.loadInterviewHistory();
+        }
+      });
+  }
+
+  public updateProfile(profile: Partial<UserProfile>) {
+    const payload: any = {};
+    if (profile.fullName) payload.fullName = profile.fullName;
+    if (profile.skills) payload.skills = profile.skills;
+    if (profile.avatarUrl) payload.avatarUrl = profile.avatarUrl;
+
+    this.http.put<any>(`${this.apiBase}/users/profile`, payload, { headers: this.getHeaders() })
+      .subscribe({
+        next: (res) => this.emitUser(res)
+      });
   }
 
   public logout() {
+    this.token = null;
+    localStorage.removeItem('hireme_token');
     this.currentUser.next(null);
+    if (this.stompClient) {
+      this.stompClient.deactivate();
+      this.stompClient = null;
+    }
+  }
+
+  public getOAuth2LoginUrl(provider: string): string {
+    return `${this.apiBase}/auth/oauth2/login?provider=${provider}&redirect_uri=${encodeURIComponent(window.location.origin + '/login')}`;
   }
 }

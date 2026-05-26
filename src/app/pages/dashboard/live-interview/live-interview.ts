@@ -142,10 +142,25 @@ import { MockDataService, ChatMessage } from '../../../services/mock-data.servic
             <div class="ide-body">
               <!-- Code Tab -->
               <div class="code-editor-layout" *ngIf="activeTab === 'code'">
-                <div class="editor-lines">
-                  <div *ngFor="let line of [1,2,3,4,5,6,7,8,9,10,11,12]">{{ line }}</div>
+                <div class="editor-main-pane">
+                  <div class="editor-lines">
+                    <div *ngFor="let line of [1,2,3,4,5,6,7,8,9,10,11,12]">{{ line }}</div>
+                  </div>
+                  <textarea class="editor-textarea" [(ngModel)]="code" (ngModelChange)="onCodeChange()"></textarea>
                 </div>
-                <textarea class="editor-textarea" [(ngModel)]="code" (ngModelChange)="onCodeChange()"></textarea>
+                <div class="editor-actions-bar">
+                  <button class="btn-run-code" (click)="compileCode()" [disabled]="runningCode">
+                    <span *ngIf="!runningCode">⚡ RUN TEST CASES</span>
+                    <span *ngIf="runningCode">COMPILING...</span>
+                  </button>
+                </div>
+                <div class="console-drawer" *ngIf="consoleOutput || consoleError">
+                  <div class="console-header">
+                    <span>TERMINAL OUTPUT</span>
+                    <button class="console-close" (click)="clearConsole()">Clear</button>
+                  </div>
+                  <pre class="console-body" [class.error]="!!consoleError">{{ consoleOutput || consoleError }}</pre>
+                </div>
               </div>
 
               <!-- Whiteboard Drawing Canvas Tab -->
@@ -187,7 +202,7 @@ import { MockDataService, ChatMessage } from '../../../services/mock-data.servic
           <button class="tool-btn" title="Camera Status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
           <button class="tool-btn" title="Screen Share"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></button>
           <div class="tool-divider"></div>
-          <button class="tool-btn" title="IDE Compile"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>
+          <button class="tool-btn" title="IDE Compile" (click)="compileCode()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>
           <button class="tool-btn" title="Whiteboard Editor"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
           <button class="tool-btn" title="Files Explorer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
           <div class="tool-divider"></div>
@@ -650,11 +665,88 @@ import { MockDataService, ChatMessage } from '../../../services/mock-data.servic
 
     /* Code editor window */
     .code-editor-layout {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      position: relative;
+    }
+    .editor-main-pane {
       display: grid;
       grid-template-columns: 50px 1fr;
-      height: 100%;
+      flex: 1;
+      overflow-y: auto;
+    }
+    .editor-actions-bar {
+      background: #08090d;
+      border-top: 1px solid var(--border-color);
+      padding: 8px 16px;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .btn-run-code {
+      background: var(--gradient-main);
+      color: white;
+      border: none;
+      padding: 6px 16px;
+      border-radius: 4px;
+      font-family: var(--font-sans);
+      font-weight: 600;
+      font-size: 0.75rem;
+      cursor: pointer;
+      letter-spacing: 0.05em;
+      transition: all 0.2s;
+    }
+    .btn-run-code:hover:not(:disabled) {
+      box-shadow: 0 0 10px var(--primary);
+    }
+    .btn-run-code:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .console-drawer {
+      position: absolute;
+      bottom: 40px;
+      left: 0;
+      right: 0;
+      background: #020203;
+      border-top: 1px solid var(--border-color);
+      max-height: 150px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      z-index: 10;
+      text-align: left;
+    }
+    .console-header {
+      background: #08090d;
+      padding: 6px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.7rem;
       font-family: var(--font-mono);
-      font-size: 0.85rem;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-color);
+    }
+    .console-close {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .console-close:hover {
+      color: white;
+    }
+    .console-body {
+      padding: 12px 16px;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: #34d399; /* Green for success */
+      white-space: pre-wrap;
+      margin: 0;
+    }
+    .console-body.error {
+      color: #f87171; /* Red for errors */
     }
 
     .editor-lines {
@@ -846,14 +938,22 @@ export class LiveInterview implements OnInit, OnDestroy, AfterViewInit {
   public cameraAllowed = false;
   private localStream: MediaStream | null = null;
 
+  // Running evaluation states
+  public runningCode = false;
+  public consoleOutput = '';
+  public consoleError = '';
+
   // Timer values
   private seconds = 42 * 60 + 18;
   private sub: Subscription | null = null;
   private messageSub: Subscription | null = null;
+  private whiteboardSub: Subscription | null = null;
 
   // Drawing state
   private drawing = false;
   private ctx: CanvasRenderingContext2D | null = null;
+  private lastX = 0;
+  private lastY = 0;
 
   constructor(private mockService: MockDataService) {}
 
@@ -863,6 +963,13 @@ export class LiveInterview implements OnInit, OnDestroy, AfterViewInit {
     this.messageSub = this.mockService.getInterviewMessages().subscribe(m => {
       this.messages = m;
       this.scrollToBottom();
+    });
+
+    // Listen for drawings from other sessions
+    this.whiteboardSub = this.mockService.whiteboardEvents.subscribe(event => {
+      if (event && this.mockService.currentUser.value && event.userEmail !== this.mockService.currentUser.value.email) {
+        this.drawRemote(event);
+      }
     });
 
     // Timer countdown
@@ -887,6 +994,7 @@ export class LiveInterview implements OnInit, OnDestroy, AfterViewInit {
   public ngOnDestroy() {
     if (this.sub) this.sub.unsubscribe();
     if (this.messageSub) this.messageSub.unsubscribe();
+    if (this.whiteboardSub) this.whiteboardSub.unsubscribe();
     this.stopCamera();
   }
 
@@ -974,20 +1082,83 @@ export class LiveInterview implements OnInit, OnDestroy, AfterViewInit {
     this.drawing = true;
     if (this.ctx) {
       const rect = this.canvasRef.nativeElement.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
       this.ctx.beginPath();
-      this.ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+      this.ctx.moveTo(x, y);
+      this.lastX = x;
+      this.lastY = y;
     }
   }
 
   public draw(e: MouseEvent) {
     if (!this.drawing || !this.ctx) return;
     const rect = this.canvasRef.nativeElement.getBoundingClientRect();
-    this.ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    
+    this.ctx.lineTo(x, y);
     this.ctx.stroke();
+
+    // Broadcast drawing events to other peers
+    this.mockService.sendWhiteboardDraw({
+      x,
+      y,
+      prevX: this.lastX,
+      prevY: this.lastY,
+      isDrawing: true,
+      color: '#8b5cf6',
+      brushSize: 3
+    });
+
+    this.lastX = x;
+    this.lastY = y;
   }
 
   public stopDrawing() {
     this.drawing = false;
+  }
+
+  private drawRemote(event: any) {
+    if (!this.ctx) return;
+    this.ctx.save();
+    
+    this.ctx.beginPath();
+    this.ctx.strokeStyle = event.color || '#8b5cf6';
+    this.ctx.lineWidth = event.brushSize || 3;
+    this.ctx.lineCap = 'round';
+    this.ctx.lineJoin = 'round';
+    this.ctx.moveTo(event.prevX, event.prevY);
+    this.ctx.lineTo(event.x, event.y);
+    this.ctx.stroke();
+    
+    this.ctx.restore();
+  }
+
+  public compileCode() {
+    this.runningCode = true;
+    this.consoleOutput = '';
+    this.consoleError = '';
+    
+    this.mockService.runCode('interview', this.code).subscribe({
+      next: (res) => {
+        this.runningCode = false;
+        if (res.status === 'success') {
+          this.consoleOutput = `[SUCCESS] All test cases passed in ${res.duration}.\n\nOutput:\n${res.stdout}`;
+        } else {
+          this.consoleError = `[FAIL] Test cases failed.\n\nError:\n${res.error || res.stdout}`;
+        }
+      },
+      error: (err) => {
+        this.runningCode = false;
+        this.consoleError = `[ERROR] Failed to contact code execution sandbox.\n${err.message}`;
+      }
+    });
+  }
+
+  public clearConsole() {
+    this.consoleOutput = '';
+    this.consoleError = '';
   }
 
   public clearCanvas() {

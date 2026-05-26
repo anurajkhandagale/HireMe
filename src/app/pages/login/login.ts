@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -455,23 +455,28 @@ import { MockDataService } from '../../services/mock-data.service';
     }
   `]
 })
-export class LoginPage {
+export class LoginPage implements OnInit {
   public email = '';
   public password = '';
   public rememberMe = true;
 
   constructor(private mockService: MockDataService, private router: Router) {}
 
+  public ngOnInit() {
+    this.mockService.currentUser.subscribe(user => {
+      if (user) {
+        this.router.navigate(['/dashboard/candidate']);
+      }
+    });
+  }
+
   public onSubmit() {
-    if (this.email) {
-      this.mockService.login(this.email);
-      // Direct candidates to dashboard
-      this.router.navigate(['/dashboard/candidate']);
+    if (this.email && this.password) {
+      this.mockService.login(this.email, this.password);
     }
   }
 
   public socialLogin(platform: string) {
-    this.mockService.login(`${platform.toLowerCase()}@hireme.ai`);
-    this.router.navigate(['/dashboard/candidate']);
+    window.location.href = this.mockService.getOAuth2LoginUrl(platform);
   }
 }

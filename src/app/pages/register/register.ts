@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -302,18 +302,24 @@ import { MockDataService } from '../../services/mock-data.service';
     }
   `]
 })
-export class RegisterPage {
+export class RegisterPage implements OnInit {
   public fullName = '';
   public email = '';
   public password = '';
 
   constructor(private mockService: MockDataService, private router: Router) {}
 
+  public ngOnInit() {
+    this.mockService.currentUser.subscribe(user => {
+      if (user) {
+        this.router.navigate(['/onboarding']);
+      }
+    });
+  }
+
   public onSubmit() {
-    if (this.email && this.fullName) {
-      this.mockService.login(this.email, this.fullName);
-      // Route to onboarding flow
-      this.router.navigate(['/onboarding']);
+    if (this.email && this.fullName && this.password) {
+      this.mockService.register(this.fullName, this.email, 'candidate', this.password);
     }
   }
 }
